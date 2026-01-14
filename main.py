@@ -1,22 +1,28 @@
-# main.py
-
-from flight_environment import FlightEnvironment
-from path_planner import RRTPlanner
+import numpy as np
 from trajectory_generator import TrajectoryGenerator
 
-# 创建环境
+# main.py
+from flight_environment import FlightEnvironment
+from path_planner import AStarPlanner3D  # 导入 A* 规划器
+
 env = FlightEnvironment(50)
 start = (1, 2, 0)
 goal = (18, 18, 3)
 
-# ===== 路径规划 =====
-print("开始路径规划...")
-planner = RRTPlanner(env, start, goal, max_iter=5000, step_size=0.5)
-path = planner.plan()
-print(f"路径规划完成！找到包含 {len(path)} 个路径点的路径")
+# --------------------------------------------------------------------------------------------------- #
+# 调用 A* 路径规划算法
+planner = AStarPlanner3D(env, resolution=0.5)  # 分辨率 0.5 米
+path = planner.plan(start, goal)
 
-# 可视化路径和障碍物
+print(f"A* 规划完成！路径点数: {len(path)}")
+print(f"路径长度: {sum(np.linalg.norm(path[i+1] - path[i]) for i in range(len(path)-1)):.2f} 米")
+# --------------------------------------------------------------------------------------------------- #
+
 env.plot_cylinders(path)
+
+# --------------------------------------------------------------------------------------------------- #
+# 轨迹规划部分（保持不变）
+# --------------------------------------------------------------------------------------------------- #
 
 # ===== 轨迹生成 =====
 print("开始轨迹生成...")

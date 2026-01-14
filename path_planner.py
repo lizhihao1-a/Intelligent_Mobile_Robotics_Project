@@ -1,110 +1,138 @@
-"""
-In this file, you should implement your own path planning class or function.
-Within your implementation, you may call `env.is_collide()` and `env.is_outside()`
-to verify whether candidate path points collide with obstacles or exceed the
-environment boundaries.
-
-You are required to write the path planning algorithm by yourself. Copying or calling 
-any existing path planning algorithms from others is strictly
-prohibited. Please avoid using external packages beyond common Python libraries
-such as `numpy`, `math`, or `scipy`. If you must use additional packages, you
-must clearly explain the reason in your report.
-"""
 # path_planner.py
-
 import numpy as np
+import heapq
+from math import sqrt
 
-
-class RRTPlanner:
-    def __init__(self, env, start, goal, max_iter=5000, step_size=0.5):
-        self.env = env
-        self.start = np.array(start)
-        self.goal = np.array(goal)
-        self.max_iter = max_iter
-        self.step_size = step_size
-        self.tree = [self.start]
-        self.parent = {0: None}
-
-    def plan(self):
-        for i in range(self.max_iter):
-            # 1. 随机采样点（90%随机，10%目标点偏置）
-            if np.random.rand() < 0.9:
-                random_point = self.sample_random()
-            else:
-                random_point = self.goal
-
-            # 2. 找到树中最近的节点
-            nearest_idx = self.find_nearest(random_point)
-            nearest_node = self.tree[nearest_idx]
-
-            # 3. 向随机点方向扩展
-            new_node = self.steer(nearest_node, random_point)
-
-            # 4. 碰撞检测
-            if not self.is_path_collision_free(nearest_node, new_node):
+class AStarPlanner3D:
+    """
+    3D A* 路径规划器
+    适用于 FlightEnvironment（圆柱体障碍物环境）
+    """
+    def __init__(self, env, resolution=0.5):
+        """
+        env: FlightEnvironment 实例
+        resolution: 网格分辨率（米），越小越精细但计算量越大
+        """
+        self. env = env
+        self.resolution = resolution
+        
+        # 计算网格尺寸
+        self.x_range = (0, env.env_width)
+        self.y_range = (0, env.env_length)
+        self.z_range = (0, env.env_height)
+        
+    def plan(self, start, goal):
+        """
+        使用 A* 算法规划路径
+        
+        Parameters:
+            start: tuple (x, y, z) 起点坐标
+            goal: tuple (x, y, z) 终点坐标
+            
+        Returns:
+            path: N×3 numpy array，每行是 [x, y, z]
+        """
+        # 转换为网格坐标
+        start_grid = self._world_to_grid(start)
+        goal_grid = self._world_to_grid(goal)
+        
+        # 检查起点和终点是否有效
+        if self. env.is_collide(start) or self.env.is_outside(start):
+            raise ValueError(f"起点 {start} 碰撞或超出边界")
+        if self.env.is_collide(goal) or self.env.is_outside(goal):
+            raise ValueError(f"终点 {goal} 碰撞或超出边界")
+        
+        # A* 核心数据结构
+        open_set = []  # 优先队列：(f_score, counter, grid_node)
+        heapq.heappush(open_set, (0, 0, start_grid))
+        
+        came_from = {}  # 记录路径：node -> parent_node
+        g_score = {start_grid: 0}  # 从起点到各节点的实际代价
+        f_score = {start_grid:  self._heuristic(start_grid, goal_grid)}  # f = g + h
+        
+        closed_set = set()  # 已访问节点
+        counter = 1  # 用于打破优先队列中相同 f_score 的tie
+        
+        while open_set: 
+            _, _, current = heapq.heappop(open_set)
+            
+            # 到达目标
+            if current == goal_grid:
+                path_grid = self._reconstruct_path(came_from, current)
+                path_world = [self._grid_to_world(node) for node in path_grid]
+                return np.array(path_world)
+            
+            if current in closed_set:
                 continue
-
-            # 5. 添加到树中
-            self.tree.append(new_node)
-            new_idx = len(self.tree) - 1
-            self.parent[new_idx] = nearest_idx
-
-            # 6. 检查是否到达目标
-            if np.linalg.norm(new_node - self.goal) < self.step_size:
-                # 连接目标点
-                if self.is_path_collision_free(new_node, self.goal):
-                    self.tree.append(self.goal)
-                    self.parent[len(self.tree) - 1] = new_idx
-                    return self.extract_path()
-
-        raise Exception("无法找到有效路径！")
-
-    def sample_random(self):
-        """在环境中随机采样点"""
-        x = np.random.uniform(0, self.env.env_width)
-        y = np.random.uniform(0, self.env.env_length)
-        z = np.random.uniform(0, self.env.env_height)
-        return np.array([x, y, z])
-
-    def find_nearest(self, point):
-        """找到树中距离point最近的节点"""
-        distances = [np.linalg.norm(node - point) for node in self.tree]
-        return np.argmin(distances)
-
-    def steer(self, from_node, to_point):
-        """从from_node向to_point方向扩展step_size距离"""
-        direction = to_point - from_node
-        distance = np.linalg.norm(direction)
-        if distance < self.step_size:
-            return to_point
-        return from_node + (direction / distance) * self.step_size
-
-    def is_path_collision_free(self, from_node, to_node):
-        """检查两点间的路径是否无碰撞"""
-        # 在两点间插值若干点进行检测
-        steps = int(np.linalg.norm(to_node - from_node) / 0.1) + 1
-        for alpha in np.linspace(0, 1, steps):
-            point = from_node + alpha * (to_node - from_node)
-            if self.env.is_outside(point) or self.env.is_collide(point):
-                return False
-        return True
-
-    def extract_path(self):
-        """从树中提取路径"""
-        path = []
-        idx = len(self.tree) - 1
-        while idx is not None:
-            path.append(self.tree[idx])
-            idx = self.parent[idx]
-        return np.array(path[::-1])  # 反转路径
-
-
-
-
-
-
-
-
-
-
-
+            closed_set.add(current)
+            
+            # 扩展邻居（26连通：上下左右前后 + 对角线）
+            for neighbor in self._get_neighbors(current):
+                if neighbor in closed_set:
+                    continue
+                
+                # 检查邻居是否有效
+                neighbor_world = self._grid_to_world(neighbor)
+                if self.env.is_collide(neighbor_world) or self.env.is_outside(neighbor_world):
+                    continue
+                
+                # 计算代价
+                tentative_g = g_score[current] + self._distance(current, neighbor)
+                
+                if neighbor not in g_score or tentative_g < g_score[neighbor]:
+                    came_from[neighbor] = current
+                    g_score[neighbor] = tentative_g
+                    f = tentative_g + self._heuristic(neighbor, goal_grid)
+                    f_score[neighbor] = f
+                    heapq.heappush(open_set, (f, counter, neighbor))
+                    counter += 1
+        
+        raise RuntimeError("A* 未找到路径！请检查起点终点或增大分辨率。")
+    
+    def _world_to_grid(self, pos):
+        """世界坐标 -> 网格坐标"""
+        x, y, z = pos
+        ix = int(round(x / self.resolution))
+        iy = int(round(y / self.resolution))
+        iz = int(round(z / self.resolution))
+        return (ix, iy, iz)
+    
+    def _grid_to_world(self, grid):
+        """网格坐标 -> 世界坐标"""
+        ix, iy, iz = grid
+        x = ix * self.resolution
+        y = iy * self.resolution
+        z = iz * self.resolution
+        return (x, y, z)
+    
+    def _heuristic(self, node1, node2):
+        """启发式函数：欧几里得距离"""
+        dx = node1[0] - node2[0]
+        dy = node1[1] - node2[1]
+        dz = node1[2] - node2[2]
+        return sqrt(dx*dx + dy*dy + dz*dz)
+    
+    def _distance(self, node1, node2):
+        """两节点间的实际距离（考虑分辨率）"""
+        return self._heuristic(node1, node2) * self.resolution
+    
+    def _get_neighbors(self, node):
+        """获取 26 连通邻居（3D）"""
+        x, y, z = node
+        neighbors = []
+        for dx in [-1, 0, 1]:
+            for dy in [-1, 0, 1]: 
+                for dz in [-1, 0, 1]:
+                    if dx == 0 and dy == 0 and dz == 0:
+                        continue
+                    neighbors.append((x + dx, y + dy, z + dz))
+        return neighbors
+    
+    def _reconstruct_path(self, came_from, current):
+        """回溯路径"""
+        path = [current]
+        while current in came_from:
+            current = came_from[current]
+            path.append(current)
+        path.reverse()
+        return path
